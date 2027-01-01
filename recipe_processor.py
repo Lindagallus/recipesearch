@@ -25,6 +25,7 @@ import io
 from urllib.parse import urljoin, urlparse
 
 MEAL_CATEGORIES = ("Breakfast", "Lunch", "Dinner", "Dessert")
+RECIPE_OWNERS = ("Florence Page", "Anja Gallus", "Linda Gallus")
 
 
 def infer_meal_category(title: str, ingredients: List[Dict]) -> Optional[str]:
@@ -52,9 +53,17 @@ def infer_meal_category(title: str, ingredients: List[Dict]) -> Optional[str]:
 
 
 class RecipeProcessor:
-    def __init__(self, db_path: str = "recipes.db", api_key: Optional[str] = None):
+    def __init__(
+        self,
+        db_path: str = "recipes.db",
+        api_key: Optional[str] = None,
+        original_owner: Optional[str] = None,
+    ):
         """Initialize the recipe processor with database and API connections"""
+        if original_owner is not None and original_owner not in RECIPE_OWNERS:
+            raise ValueError(f"Unknown recipe owner: {original_owner}")
         self.db_path = db_path
+        self.original_owner = original_owner
         self.api_key = api_key or os.environ.get("ANTHROPIC_API_KEY")
         if self.api_key:
             self.client = anthropic.Anthropic(api_key=self.api_key)
@@ -84,6 +93,7 @@ class RecipeProcessor:
                 image_data BLOB,
                 image_mime_type TEXT,
                 meal_category TEXT,
+                original_owner TEXT,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         ''')
@@ -96,6 +106,7 @@ class RecipeProcessor:
             ("image_data", "BLOB"),
             ("image_mime_type", "TEXT"),
             ("meal_category", "TEXT"),
+            ("original_owner", "TEXT"),
         ):
             if column not in recipe_columns:
                 cursor.execute(f"ALTER TABLE recipes ADD COLUMN {column} {column_type}")
@@ -133,6 +144,10 @@ class RecipeProcessor:
         cursor.execute(
             "CREATE INDEX IF NOT EXISTS idx_recipes_meal_category "
             "ON recipes (meal_category)"
+        )
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS idx_recipes_original_owner "
+            "ON recipes (original_owner)"
         )
         cursor.execute(
             "CREATE INDEX IF NOT EXISTS idx_ingredients_recipe_id "
@@ -501,9 +516,9 @@ Images from the same document follow. Use the text above and the images to extra
                 INSERT INTO recipes (
                     title, source_type, source_url, cook_time, servings, cuisine,
                     protein_type, full_text, image_url, image_data, image_mime_type,
-                    meal_category
+                    meal_category, original_owner
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''', (
                 recipe_data.get('title', 'Unknown Recipe'),
                 source_info['source_type'],
@@ -517,6 +532,7 @@ Images from the same document follow. Use the text above and the images to extra
                 source_info.get('image_data'),
                 source_info.get('image_mime_type'),
                 meal_category,
+                self.original_owner,
             ))
             
             recipe_id = cursor.lastrowid
@@ -683,9 +699,12 @@ Images from the same document follow. Use the text above and the images to extra
             self.process_image_file(str(image_file))
     
     def search_recipes(
-        self, ingredients: List[str], category: Optional[str] = None
+        self,
+        ingredients: List[str],
+        category: Optional[str] = None,
+        original_owner: Optional[str] = None,
     ) -> List[Dict]:
-        """Search by ingredient terms and/or an optional meal category.
+        """Search by ingredients, meal category, and/or original recipe owner.
 
         Returned recipe dicts include:
         - basic metadata (title, cook time, cuisine, etc.)
@@ -698,6 +717,9 @@ Images from the same document follow. Use the text above and the images to extra
         if category is not None and category not in MEAL_CATEGORIES:
             conn.close()
             raise ValueError(f"Unknown meal category: {category}")
+        if original_owner is not None and original_owner not in RECIPE_OWNERS:
+            conn.close()
+            raise ValueError(f"Unknown recipe owner: {original_owner}")
         
         # Avoid matching unrelated recipes mentioned in scraped page content.
         term_clause = """(
@@ -713,9 +735,13 @@ Images from the same document follow. Use the text above and the images to extra
         if category:
             clauses.append("r.meal_category = ?")
             params.append(category)
+        if original_owner:
+            clauses.append("r.original_owner = ?")
+            params.append(original_owner)
         query = f'''
             SELECT r.id, r.title, r.cook_time, r.servings, r.cuisine,
-                   r.protein_type, r.source_url, r.meal_category, r.image_url,
+                   r.protein_type, r.source_url, r.meal_category,
+                   r.original_owner, r.image_url,
                    r.image_data IS NOT NULL
             FROM recipes r
             {'WHERE ' + ' AND '.join(clauses) if clauses else ''}
@@ -735,8 +761,9 @@ Images from the same document follow. Use the text above and the images to extra
                 'protein_type': row[5],
                 'source_url': row[6],
                 'meal_category': row[7],
-                'image_url': row[8] or (
-                    f"/recipe/{row[0]}/image" if row[9] else None
+                'original_owner': row[8],
+                'image_url': row[9] or (
+                    f"/recipe/{row[0]}/image" if row[10] else None
                 ),
                 'ingredients': [],
                 'ingredient_sections': [],

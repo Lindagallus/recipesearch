@@ -1,6 +1,6 @@
 # Recipe Search - Web & Word version
 
-The local Flask app lets you search recipes, filter by meal category, and add recipes from Website Recipe URLs or local files.
+The local Flask app lets you search recipes, filter by meal category and original owner, and add recipes from Website Recipe URLs or local files.
 
 ## First-time setup (Windows PowerShell)
 
@@ -27,7 +27,7 @@ Open **http://127.0.0.1:5000/**. The app listens only on this computer.
 
 To stop Flask, focus the PowerShell window running it and press **Ctrl+C**. To restart after a code or database change, run the start command again in that window. Avoid starting multiple Flask instances.
 
-By default, the app uses `recipes.db` in the current folder. Start Flask from the repository folder to use the expected database. To use another database, set its path in the same PowerShell window before starting:
+By default, the app uses the `recipes.db` beside `app.py`, regardless of the current folder. To use another database, set its path in the same PowerShell window before starting:
 
 ```powershell
 $env:RECIPE_DB_PATH = 'C:\path\to\recipes.db'
@@ -36,16 +36,20 @@ $env:RECIPE_DB_PATH = 'C:\path\to\recipes.db'
 ## Search recipes
 
 1. Enter ingredients separated by commas, such as `chicken, rice`.
-2. Optionally choose **Breakfast**, **Lunch**, **Dinner**, or **Dessert**.
-3. Select **Search recipes**. Every ingredient term must match the recipe title or an ingredient.
+2. Optionally choose a meal category (**Breakfast**, **Lunch**, **Dinner**, or **Dessert**) and/or an original owner (**Florence Page**, **Anja Gallus**, or **Linda Gallus**).
+3. Select **Search recipes**. Every ingredient term must match the recipe title or an ingredient. Owner and meal filters can be combined with each other and with ingredients, or used alone.
 
-You can choose a category without entering ingredients. Leave ingredients blank and choose **All categories** to browse the full collection. Meal categories are suggestions; new imports use recipe classification and existing recipes are initially classified from their titles and ingredients. Recipes without a reliable category remain available under **All categories**.
+You can choose filters without entering ingredients. Leave ingredients blank and choose **All categories** and **All owners** to browse the full collection. Meal categories are suggestions; new imports use recipe classification and existing recipes are initially classified from their titles and ingredients.
+
+To print a single result, select **Print** beside its title. The printout contains only that recipe and omits its photo.
 
 ## Add recipes
 
 1. Choose **Add recipes** in the navigation.
 2. Select one Website Recipe URL, a text file of URLs, a PDF, an image, or a Word document.
-3. Enter the URL or full path on the computer running Flask, then submit.
+3. Enter the URL or full path on the computer running Flask.
+4. Choose the original owner (**Florence Page**, **Anja Gallus**, or **Linda Gallus**), or leave **Other / not specified** selected. The app does not guess recipe owners. This owner label applies to every recipe added by that submission.
+5. Submit the form.
 
 The Admin form accepts paths; it is not a browser file picker. A URL-list `.txt` file should contain one full Website Recipe URL per line. URL import reads the recipe page text; some websites may block automated access, so use a PDF or image if a page cannot be processed. Word imports support `.docx`, not the older `.doc` format; open `.doc` files in Word and use **Save As** to convert them.
 
@@ -55,7 +59,7 @@ Recipe photos are shown when available, and ingredient subsection headings are p
 
 ## Troubleshooting
 
-- **A recipe is missing:** Confirm Flask is using the expected `recipes.db` and that the import succeeded.
+- **A recipe is missing:** By default, Flask searches the `recipes.db` beside `app.py`. If `RECIPE_DB_PATH` is set in the PowerShell window that started Flask, confirm it points to the intended database.
 - **An import reports an API error:** Check that `.anthropic_key` contains an active Developer API key. Never paste the key into the browser or chat.
 - **The page does not show a recent change:** Stop Flask with **Ctrl+C**, start it again from the repository folder, then refresh **http://127.0.0.1:5000/**.
-- **The page is on port 5001:** This app's default address is port 5000; make sure the browser is showing the Flask instance you restarted.
+- **The page is on another port:** This app's default address is port 5000; make sure the browser is showing the Flask instance you restarted.

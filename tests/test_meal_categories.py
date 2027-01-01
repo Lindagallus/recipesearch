@@ -100,6 +100,14 @@ class MealCategoryTests(unittest.TestCase):
             connection.close()
 
             processor = RecipeProcessor(db_path=str(db_path))
+            migrated_connection = sqlite3.connect(db_path)
+            columns = [
+                row[1]
+                for row in migrated_connection.execute("PRAGMA table_info(recipes)")
+            ]
+            migrated_connection.close()
+            self.assertIn("meal_category", columns)
+            self.assertIn("original_owner", columns)
             results = processor.search_recipes([], "Breakfast")
             self.assertEqual([recipe["title"] for recipe in results], ["Scrambled Eggs"])
             desserts = processor.search_recipes([], "Dessert")

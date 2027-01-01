@@ -50,6 +50,17 @@
       </div>
 
       <div>
+        <label class="field-label" for="original_owner">Original owner (optional)</label>
+        <select class="select-input" id="original_owner" name="original_owner">
+          <option value="">Other / not specified</option>
+          {% for owner in recipe_owners %}
+            <option value="{{ owner }}" {% if request.form.get('original_owner') == owner %}selected{% endif %}>{{ owner }}</option>
+          {% endfor %}
+        </select>
+        <p class="form-help">If this recipe originally belongs to Florence Page or Anja Gallus, choose their name. Your choice applies to every recipe added from this submission.</p>
+      </div>
+
+      <div>
         <button class="button" type="submit">Add to my recipes <span aria-hidden="true">&rarr;</span></button>
       </div>
     </form>

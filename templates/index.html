@@ -32,9 +32,18 @@
           <option value="Dessert">Dessert</option>
         </select>
       </div>
+      <div class="search-field category-field">
+        <label class="field-label" for="original_owner">Original owner</label>
+        <select class="select-input" id="original_owner" name="original_owner">
+          <option value="all">All owners</option>
+          {% for owner in recipe_owners %}
+            <option value="{{ owner }}">{{ owner }}</option>
+          {% endfor %}
+        </select>
+      </div>
       <button class="button" type="submit">Search recipes <span aria-hidden="true">&rarr;</span></button>
     </form>
-    <p class="helper">Separate ingredients with commas. Recipes must match every term. Choose a meal category to browse it on its own, or combine it with your ingredient search. Search with no ingredients and All categories to browse the full collection.</p>
+    <p class="helper">Separate ingredients with commas. Recipes must match every term. Filter by meal category, original owner, or both. Leave ingredients blank to browse by filters; choose All categories and All owners to browse the full collection.</p>
   </section>
 
   <section aria-labelledby="getting-started">
@@ -54,7 +63,7 @@
       <article class="surface step-card">
         <span class="step-number">2</span>
         <h3>Search your way</h3>
-        <p>Type ingredients separated by commas, such as <code>pork, noodles</code>, and optionally choose Breakfast, Lunch, Dinner, or Dessert.</p>
+        <p>Type ingredients separated by commas, such as <code>pork, noodles</code>, and optionally filter by meal category and original owner.</p>
       </article>
       <article class="surface step-card">
         <span class="step-number">3</span>
