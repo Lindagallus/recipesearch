@@ -1,54 +1,101 @@
 {% extends "base.html" %}
 {% block title %}Search results — Recipe Search{% endblock %}
 {% block content %}
-  <form action="/search" method="post" class="card" style="margin-bottom: 1.5rem;">
-    <input
-      type="text"
-      name="ingredients"
-      placeholder="e.g. chicken, rice noodles"
-      value="{{ query_string }}"
-      style="width: 100%; padding: 0.6rem 1rem; font-size: 1rem; border: 1px solid var(--border); border-radius: 8px; font-family: inherit;"
-    >
-    <button type="submit" style="margin-top: 0.75rem; padding: 0.5rem 1rem; background: var(--accent); color: white; border: none; border-radius: 8px; font-size: 0.95rem; cursor: pointer; font-family: inherit;">Search again</button>
-  </form>
+  <section class="page-intro">
+    <p class="eyebrow">Your recipe collection</p>
+    <h1 class="display-title">Search results</h1>
+    <p class="page-lede">Find a dish for what is already in your kitchen.</p>
+  </section>
 
-  {% if ingredients %}
-    <p class="muted">Recipes containing: {{ ingredients | join(", ") }}</p>
+  <section class="surface search-panel" aria-label="Search again">
+    <form action="/search" method="post" class="search-form">
+      <div class="search-field">
+        <label class="field-label" for="ingredients">Ingredients</label>
+        <input
+          class="text-input"
+          type="text"
+          id="ingredients"
+          name="ingredients"
+          placeholder="e.g. chicken, rice noodles"
+          value="{{ query_string }}"
+          autocomplete="off"
+        >
+      </div>
+      <div class="search-field category-field">
+        <label class="field-label" for="category">Meal category</label>
+        <select class="select-input" id="category" name="category">
+          <option value="all" {% if selected_category == "all" %}selected{% endif %}>All categories</option>
+          <option value="Breakfast" {% if selected_category == "Breakfast" %}selected{% endif %}>Breakfast</option>
+          <option value="Lunch" {% if selected_category == "Lunch" %}selected{% endif %}>Lunch</option>
+          <option value="Dinner" {% if selected_category == "Dinner" %}selected{% endif %}>Dinner</option>
+          <option value="Dessert" {% if selected_category == "Dessert" %}selected{% endif %}>Dessert</option>
+        </select>
+      </div>
+      <button class="button" type="submit">Search again <span aria-hidden="true">&rarr;</span></button>
+    </form>
+    <p class="helper">Use commas between ingredients. Every term must match a recipe title or ingredient. A meal category can be used by itself or combined with ingredients.</p>
+  </section>
+
+  {% if has_search %}
+    <div class="section-heading">
+      <div>
+        <p class="eyebrow">Your search</p>
+        <h2 class="section-title">
+          {% if ingredients %}Matches for {{ ingredients | join(", ") }}{% else %}Browse recipes{% endif %}
+          {% if selected_category != "all" %} · {{ selected_category }}{% endif %}
+        </h2>
+      </div>
+      {% if results %}<span class="meta-item">{{ results | length }} recipe{% if results | length != 1 %}s{% endif %} found</span>{% endif %}
+    </div>
   {% endif %}
 
-  {% if not results and ingredients %}
-    <div class="card">
-      <p>No recipes found that use all of those ingredients. Try fewer or different ingredients.</p>
-    </div>
+  {% if not results and has_search %}
+    <section class="surface empty-state">
+      <h2>No recipes found yet</h2>
+      <p class="muted">Try changing your ingredients or category, or add more recipes to your collection.</p>
+      <a class="button" href="/admin">Add recipes</a>
+    </section>
   {% elif results %}
-    <p class="muted" style="margin-bottom: 0.5rem;">{{ results | length }} recipe(s) found</p>
-    {% for r in results %}
-      <div class="card">
-        <h2 class="title" style="font-size: 1.35rem;">{{ r.title }}</h2>
-        <div class="meta">
-          {% if r.cuisine %}<span>🍳 {{ r.cuisine }}</span>{% endif %}
-          {% if r.protein_type %}<span>🥩 {{ r.protein_type }}</span>{% endif %}
-          {% if r.cook_time %}<span>⏱️ {{ r.cook_time }}</span>{% endif %}
-          {% if r.servings %}<span>👥 {{ r.servings }}</span>{% endif %}
-        </div>
-        {% if r.source_url %}<p class="muted" style="margin: 0 0 0.5rem 0;">Source: {{ r.source_url }}</p>{% endif %}
-        <p style="margin: 0.5rem 0 0 0; font-weight: 600;">Ingredients</p>
-        <ul class="ingredients">
-          {% for ing in r.ingredients %}
-            <li>{{ ing.name }}{% if ing.quantity %} — {{ ing.quantity }}{% endif %}</li>
-          {% endfor %}
-        </ul>
-
-            {% if r.instructions %}
-              <hr style="border: none; border-top: 1px solid var(--border); margin: 1rem 0;">
-              <p style="margin: 0 0 0.25rem 0; font-weight: 600;">Instructions</p>
-              <ol style="margin: 0; padding-left: 1.25rem; font-size: 0.96rem;">
+    <div class="recipe-list">
+      {% for r in results %}
+        <article class="surface recipe-card">
+          <h2 class="recipe-title">{{ r.title }}</h2>
+          {% if r.image_url %}
+            <img class="recipe-photo" src="{{ r.image_url }}" alt="Photo of {{ r.title }}" loading="lazy">
+          {% endif %}
+          <div class="meta" aria-label="Recipe details">
+            <span class="meta-item">{{ r.meal_category or "Meal category not assigned" }}</span>
+            {% if r.cuisine %}<span class="meta-item">{{ r.cuisine }}</span>{% endif %}
+            {% if r.protein_type %}<span class="meta-item">{{ r.protein_type }}</span>{% endif %}
+            {% if r.cook_time %}<span class="meta-item">{{ r.cook_time }}</span>{% endif %}
+            {% if r.servings %}<span class="meta-item">{{ r.servings }}</span>{% endif %}
+          </div>
+          <section class="recipe-section">
+            <h3>Ingredients</h3>
+            {% for section in r.ingredient_sections %}
+              {% if section.name %}<h4 class="ingredient-subsection">{{ section.name }}</h4>{% endif %}
+              <ul class="ingredients">
+                {% for ing in section.ingredients %}
+                  <li>{{ ing.name }}{% if ing.quantity %} — {{ ing.quantity }}{% endif %}</li>
+                {% endfor %}
+              </ul>
+            {% endfor %}
+          </section>
+          {% if r.instructions %}
+            <section class="recipe-section">
+              <h3>Instructions</h3>
+              <ol class="instructions">
                 {% for step in r.instructions %}
-                  <li style="margin: 0.2rem 0;">{{ step.text }}</li>
+                  <li>{{ step.text }}</li>
                 {% endfor %}
               </ol>
-            {% endif %}
-      </div>
-    {% endfor %}
+            </section>
+          {% endif %}
+          {% if r.source_url %}
+            <a class="source-link" href="{{ r.source_url }}" target="_blank" rel="noopener noreferrer">View original recipe <span aria-hidden="true">&nearr;</span></a>
+          {% endif %}
+        </article>
+      {% endfor %}
+    </div>
   {% endif %}
 {% endblock %}

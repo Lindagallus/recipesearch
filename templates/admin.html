@@ -1,74 +1,88 @@
 {% extends "base.html" %}
-{% block title %}Admin — Add recipes{% endblock %}
+{% block title %}Add recipes — Recipe Search{% endblock %}
 {% block content %}
-  <div class="card">
-    <h2 class="title" style="font-size: 1.4rem; margin-bottom: 0.5rem;">Admin: Add recipes</h2>
-    <p class="muted" style="margin-bottom: 1rem;">
-      Run the same options as <code>python setup_recipes.py</code> from your browser.
-      Paths should be absolute (e.g. <code>/mnt/f/Claude/recipefiles/my_word_recipes</code>).
-    </p>
+  <section class="page-intro">
+    <p class="eyebrow">Grow your collection</p>
+    <h1 class="display-title">Add a recipe</h1>
+    <p class="page-lede">Import a website recipe URL or extract recipes from files you already have.</p>
+  </section>
 
+  <section class="surface search-panel">
     {% if error %}
-      <div style="border-radius: 8px; padding: 0.75rem 1rem; margin-bottom: 1rem; background: #fdf2f2; border: 1px solid #f5c2c2; color: #742a2a;">
-        {{ error }}
-      </div>
+      <div class="notice notice-error" role="alert" style="margin-bottom: 1rem;">{{ error }}</div>
     {% endif %}
-
     {% if status %}
-      <div style="border-radius: 8px; padding: 0.75rem 1rem; margin-bottom: 1rem; background: #edf7ed; border: 1px solid #b7dfb9; color: #22543d;">
-        {{ status }}
-      </div>
+      <div class="notice notice-success" role="status" style="margin-bottom: 1rem;">{{ status }}</div>
     {% endif %}
 
-    <form method="post">
-      <label for="api_key" style="display: block; font-weight: 600; margin-bottom: 0.3rem;">Claude API key (used only for this request)</label>
-      <input
-        type="password"
-        id="api_key"
-        name="api_key"
-        value=""
-        placeholder="Paste your ANTHROPIC_API_KEY here"
-        style="width: 100%; padding: 0.5rem 0.75rem; border-radius: 8px; border: 1px solid var(--border); font-family: inherit; margin-bottom: 0.9rem;"
-        autocomplete="off"
-      >
+    <form method="post" class="form-stack">
+      <div>
+        <p class="notice">The app reads your API key from the local <code>.anthropic_key</code> file beside the app. The key is not sent to or displayed in this browser page.</p>
+      </div>
 
-      <label for="action" style="display: block; font-weight: 600; margin-bottom: 0.5rem;">What would you like to do?</label>
-      <select id="action" name="action" style="width: 100%; padding: 0.5rem 0.75rem; border-radius: 8px; border: 1px solid var(--border); font-family: inherit; margin-bottom: 0.9rem;">
-        <option value="">-- Choose an action --</option>
-        <option value="url_single">1. Process a single HelloFresh URL</option>
-        <option value="url_file">2. Process HelloFresh URLs from a text file</option>
-        <option value="pdf_folder">3. Process PDF files from a folder</option>
-        <option value="pdf_single">4. Process a single PDF file</option>
-        <option value="image_folder">5. Process image files from a folder</option>
-        <option value="image_single">6. Process a single image file</option>
-        <option value="docx_folder">7. Process Word (.docx) files from a folder</option>
-        <option value="docx_single">8. Process a single Word (.docx) file</option>
-      </select>
+      <div>
+        <label class="field-label" for="action">What are you adding?</label>
+        <select class="select-input" id="action" name="action" required>
+          <option value="">Choose a recipe source</option>
+          <option value="url_single">One Website Recipe URL</option>
+          <option value="url_file">A text file containing Website Recipe URLs</option>
+          <option value="pdf_single">One PDF file</option>
+          <option value="pdf_folder">PDF files in a folder</option>
+          <option value="image_single">One recipe photo or image</option>
+          <option value="image_folder">Images in a folder</option>
+          <option value="docx_single">One Word (.docx) file</option>
+          <option value="docx_folder">Word (.docx) files in a folder</option>
+        </select>
+      </div>
 
-      <label for="path" style="display: block; font-weight: 600; margin-bottom: 0.3rem;">Path or URL (if needed)</label>
-      <input
-        type="text"
-        id="path"
-        name="path"
-        value="{{ request.form.get('path', '') }}"
-        placeholder="For example: /mnt/f/Claude/recipefiles/my_word_recipes"
-        style="width: 100%; padding: 0.5rem 0.75rem; border-radius: 8px; border: 1px solid var(--border); font-family: inherit; margin-bottom: 0.75rem;"
-      >
+      <div>
+        <label class="field-label" for="path">Recipe URL or file path</label>
+        <input
+          class="text-input"
+          type="text"
+          id="path"
+          name="path"
+          value="{{ request.form.get('path', '') }}"
+          placeholder="Website Recipe URL or C:\Users\you\Downloads\recipe.pdf"
+          required
+        >
+        <p class="form-help">For a single URL, paste the full link. For files and folders, enter the full path on the computer running this app.</p>
+      </div>
 
-      <p class="muted" style="margin-bottom: 0.75rem;">
-        For single-file options, enter the full path to a file. For folder options, enter the folder path.
-        For HelloFresh URLs, enter the full URL.
-      </p>
-
-      <button type="submit" style="padding: 0.55rem 1.2rem; background: var(--accent); color: #fff; border: none; border-radius: 8px; font-size: 0.95rem; font-weight: 600; cursor: pointer; font-family: inherit;">
-        Run
-      </button>
+      <div>
+        <button class="button" type="submit">Add to my recipes <span aria-hidden="true">&rarr;</span></button>
+      </div>
     </form>
-  </div>
+  </section>
 
-  <p class="muted">
-    Note: This admin page is intended for local use only. The key you paste here is used to call Claude for this request
-    and is not stored in the database or in a file.
-  </p>
+  <section aria-labelledby="import-help">
+    <div class="section-heading">
+      <div>
+        <p class="eyebrow">Before you start</p>
+        <h2 class="section-title" id="import-help">How recipe imports work</h2>
+      </div>
+    </div>
+    <div class="steps-grid">
+      <article class="surface step-card">
+        <span class="step-number">1</span>
+        <h3>Choose a source</h3>
+        <p>Use a Website Recipe URL, or select a file or folder for PDFs, Word documents, and photos.</p>
+      </article>
+      <article class="surface step-card">
+        <span class="step-number">2</span>
+        <h3>Enter its location</h3>
+        <p>This form uses a path, not a browser file picker. Example: <code>C:\Users\you\Downloads\recipe.pdf</code></p>
+      </article>
+      <article class="surface step-card">
+        <span class="step-number">3</span>
+        <h3>Import URL lists</h3>
+        <p>Save a plain text <code>.txt</code> file with one full Website Recipe URL per line, then select the text-file option.</p>
+      </article>
+    </div>
+    <p class="notice" style="margin-top: 1rem;">A photo is shown when the source has one available. Website photos come from the recipe page; images can be extracted from PDFs and recipe photos are saved with their recipe.</p>
+    <p class="helper">For a recipe scanned or handwritten inside a PDF, choose a PDF option. The app sends the extracted PDF text and embedded image together for recipe extraction.</p>
+    <p class="helper">Word import supports <code>.docx</code> files. Convert older <code>.doc</code> files in Word with <strong>Save As</strong> and choose <strong>Word Document (.docx)</strong>.</p>
+  </section>
+
+  <p class="helper" style="margin-top: 1.25rem;">After importing, return to <a href="/">Search</a> and enter ingredients separated by commas, such as <code>pork, noodles</code>. Every term must match the recipe title or ingredient list.</p>
 {% endblock %}
-

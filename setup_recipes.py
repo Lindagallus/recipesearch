@@ -11,7 +11,7 @@ from pathlib import Path
 
 def setup_wizard():
     """Interactive setup wizard"""
-    print("🍽️  HelloFresh Recipe Database Setup")
+    print("🍽️  Recipe Search Database Setup")
     print("=" * 60)
     print("\nThis tool will help you build a searchable database of your recipes.")
     print("\nFirst, let's check your API key...")
@@ -39,8 +39,8 @@ def setup_wizard():
     print("\n" + "=" * 60)
     print("What would you like to add?")
     print("=" * 60)
-    print("1. Process HelloFresh URLs from a file")
-    print("2. Process a single HelloFresh URL")
+    print("1. Process Website Recipe URLs from a file")
+    print("2. Process a single Website Recipe URL")
     print("3. Process PDF files from a folder")
     print("4. Process a single PDF file")
     print("5. Process image files from a folder (photos/scanned recipes)")
@@ -60,7 +60,7 @@ def setup_wizard():
             print(f"❌ File not found: {file_path}")
     
     elif choice == "2":
-        url = input("\nEnter HelloFresh URL: ").strip()
+        url = input("\nEnter Website Recipe URL: ").strip()
         processor.process_url(url)
         print("\n✅ Done! Use search_recipes.py to search your database.")
     

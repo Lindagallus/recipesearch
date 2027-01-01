@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """
-HelloFresh Recipe Database Builder
-Scrapes HelloFresh URLs and processes PDF recipes to build a searchable database
+Recipe Database Builder
+Processes website recipe URLs and recipe files to build a searchable database.
 """
 
 import sqlite3
 import json
 import re
 from pathlib import Path
-from typing import List, Dict, Optional
+from typing import List, Dict, Optional, Tuple
 import requests
 from bs4 import BeautifulSoup
 import anthropic
@@ -20,8 +20,36 @@ from docx.table import Table as DocxTable
 import os
 import base64
 import zipfile
-from PIL import Image
+from PIL import Image, ImageOps, UnidentifiedImageError
 import io
+from urllib.parse import urljoin, urlparse
+
+MEAL_CATEGORIES = ("Breakfast", "Lunch", "Dinner", "Dessert")
+
+
+def infer_meal_category(title: str, ingredients: List[Dict]) -> Optional[str]:
+    """Suggest a meal category from common recipe names and ingredient clues."""
+    title_text = (title or "").casefold()
+    ingredient_names = []
+    for ingredient in ingredients or []:
+        if isinstance(ingredient, dict):
+            ingredient = ingredient.get("name", "")
+        ingredient_names.append(str(ingredient).casefold())
+    ingredient_text = " ".join(ingredient_names)
+    recipe_text = f"{title_text} {ingredient_text}"
+
+    if re.search(
+        r"\b(breakfast|scrambled eggs?|omelets?|omelettes?|pancakes?|waffles?|"
+        r"french toast|oatmeal|porridge|granola|cereal|muffins?|hash browns?|smoothies?)\b",
+        recipe_text,
+    ):
+        return "Breakfast"
+    if re.search(r"\b(salads?|sandwich(?:es)?|melts?|wraps?|panini)\b", title_text):
+        return "Lunch"
+    if re.search(r"\b(pies?|cakes?|cookies?|brownies|dessert|tarts?|crumbles?)\b", title_text):
+        return "Dessert"
+    return "Dinner" if title_text else None
+
 
 class RecipeProcessor:
     def __init__(self, db_path: str = "recipes.db", api_key: Optional[str] = None):
@@ -52,9 +80,25 @@ class RecipeProcessor:
                 cuisine TEXT,
                 protein_type TEXT,
                 full_text TEXT,
+                image_url TEXT,
+                image_data BLOB,
+                image_mime_type TEXT,
+                meal_category TEXT,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         ''')
+
+        recipe_columns = {
+            row[1] for row in cursor.execute("PRAGMA table_info(recipes)")
+        }
+        for column, column_type in (
+            ("image_url", "TEXT"),
+            ("image_data", "BLOB"),
+            ("image_mime_type", "TEXT"),
+            ("meal_category", "TEXT"),
+        ):
+            if column not in recipe_columns:
+                cursor.execute(f"ALTER TABLE recipes ADD COLUMN {column} {column_type}")
         
         # Create ingredients table
         cursor.execute('''
@@ -64,9 +108,16 @@ class RecipeProcessor:
                 ingredient_name TEXT NOT NULL,
                 quantity TEXT,
                 category TEXT,
+                section TEXT,
                 FOREIGN KEY (recipe_id) REFERENCES recipes (id)
             )
         ''')
+
+        ingredient_columns = {
+            row[1] for row in cursor.execute("PRAGMA table_info(ingredients)")
+        }
+        if "section" not in ingredient_columns:
+            cursor.execute("ALTER TABLE ingredients ADD COLUMN section TEXT")
         
         # Create instructions table
         cursor.execute('''
@@ -78,13 +129,50 @@ class RecipeProcessor:
                 FOREIGN KEY (recipe_id) REFERENCES recipes (id)
             )
         ''')
+
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS idx_recipes_meal_category "
+            "ON recipes (meal_category)"
+        )
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS idx_ingredients_recipe_id "
+            "ON ingredients (recipe_id)"
+        )
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS idx_instructions_recipe_id "
+            "ON instructions (recipe_id)"
+        )
+
+        uncategorized = cursor.execute("""
+            SELECT r.id, r.title, i.ingredient_name
+            FROM recipes r
+            LEFT JOIN ingredients i ON i.recipe_id = r.id
+            WHERE r.meal_category IS NULL
+            ORDER BY r.id, i.id
+        """).fetchall()
+        recipes_to_classify = {}
+        for recipe_id, title, ingredient_name in uncategorized:
+            recipe = recipes_to_classify.setdefault(
+                recipe_id, {"title": title, "ingredients": []}
+            )
+            if ingredient_name:
+                recipe["ingredients"].append(ingredient_name)
+        for recipe_id, recipe in recipes_to_classify.items():
+            meal_category = infer_meal_category(
+                recipe["title"], recipe["ingredients"]
+            )
+            if meal_category:
+                cursor.execute(
+                    "UPDATE recipes SET meal_category = ? WHERE id = ?",
+                    (meal_category, recipe_id),
+                )
         
         conn.commit()
         conn.close()
         print(f"Database initialized at {self.db_path}")
     
     def scrape_hellofresh_url(self, url: str) -> Dict:
-        """Scrape a HelloFresh recipe URL"""
+        """Extract text and an optional photo from a website recipe URL."""
         try:
             headers = {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
@@ -95,13 +183,24 @@ class RecipeProcessor:
             soup = BeautifulSoup(response.content, 'html.parser')
             
             # Extract raw text content
-            # HelloFresh uses various layouts, so we grab all text
+            # Recipe websites use different layouts, so collect the page text.
             text_content = soup.get_text(separator='\n', strip=True)
+            image_url = None
+            image_tag = (
+                soup.find("meta", property="og:image")
+                or soup.find("meta", attrs={"name": "twitter:image"})
+                or soup.find("meta", itemprop="image")
+            )
+            if image_tag and image_tag.get("content"):
+                candidate = urljoin(url, image_tag["content"])
+                if urlparse(candidate).scheme in ("http", "https"):
+                    image_url = candidate
             
             return {
                 'source_type': 'hellofresh_url',
                 'source_url': url,
-                'raw_content': text_content[:5000]  # Limit to 5000 chars
+                'raw_content': text_content[:5000],  # Limit to 5000 chars
+                'image_url': image_url,
             }
         except Exception as e:
             print(f"Error scraping {url}: {e}")
@@ -113,17 +212,52 @@ class RecipeProcessor:
             with open(pdf_path, 'rb') as file:
                 reader = PyPDF2.PdfReader(file)
                 text = ""
+                largest_image = None
                 for page in reader.pages:
                     text += page.extract_text() + "\n"
+                    try:
+                        for pdf_image in page.images:
+                            image_data = pdf_image.data
+                            if image_data and (
+                                largest_image is None
+                                or len(image_data) > len(largest_image[0])
+                            ):
+                                extension = Path(pdf_image.name).suffix.lower()
+                                image_mime_type = {
+                                    ".jpg": "image/jpeg",
+                                    ".jpeg": "image/jpeg",
+                                    ".png": "image/png",
+                                    ".gif": "image/gif",
+                                    ".webp": "image/webp",
+                                }.get(extension, "image/jpeg")
+                                largest_image = (image_data, image_mime_type)
+                    except Exception as e:
+                        print(f"Note: could not extract an embedded PDF image: {e}")
                 
-                return {
+                source_info = {
                     'source_type': 'pdf',
                     'source_url': pdf_path,
                     'raw_content': text[:5000]  # Limit to 5000 chars
                 }
+                if largest_image:
+                    source_info['image_data'] = largest_image[0]
+                    source_info['image_mime_type'] = largest_image[1]
+                return source_info
         except Exception as e:
             print(f"Error reading PDF {pdf_path}: {e}")
             return None
+
+    def _normalize_pdf_image(self, image_bytes: bytes) -> Tuple[bytes, str]:
+        """Convert an embedded PDF image to a Claude-compatible RGB JPEG."""
+        try:
+            with Image.open(io.BytesIO(image_bytes)) as source_image:
+                source_image.load()
+                image = ImageOps.exif_transpose(source_image).convert("RGB")
+                output = io.BytesIO()
+                image.save(output, format="JPEG", quality=90, optimize=True)
+            return output.getvalue(), "image/jpeg"
+        except (UnidentifiedImageError, OSError, ValueError) as exc:
+            raise ValueError(f"Could not decode embedded PDF image: {exc}") from exc
     
     def _iter_docx_blocks(self, doc):
         """Yield paragraphs and tables in document order (so ingredients before instructions are preserved)."""
@@ -221,6 +355,7 @@ class RecipeProcessor:
                 'source_type': 'image',
                 'source_url': image_path,
                 'image_data': image_base64,
+                'image_bytes': image_data,
                 'image_format': image_format
             }
         except Exception as e:
@@ -242,8 +377,9 @@ Return a JSON object with this exact structure:
   "servings": "e.g., 2 servings",
   "cuisine": "e.g., Asian, Italian, Mexican, American, etc.",
   "protein_type": "chicken, beef, pork, fish, seafood, vegetarian, vegan, or none",
+  "meal_category": "Breakfast, Lunch, Dinner, Dessert, or null if it cannot be classified",
   "ingredients": [
-    {"name": "ingredient name", "quantity": "amount", "category": "protein/vegetable/grain/dairy/spice/other"}
+    {"name": "ingredient name", "quantity": "amount", "category": "protein/vegetable/grain/dairy/spice/other", "section": "ingredient subsection"}
   ],
   "instructions": [
     "Step 1 text",
@@ -252,6 +388,8 @@ Return a JSON object with this exact structure:
 }
 
 Be thorough in extracting ALL ingredients from the recipe. List every ingredient with its quantity if given.
+Preserve ingredient subsection headings (such as "For the loaf" or "Balsamic Apple Glaze") in the "section" field for each ingredient under that heading. Keep the headings and ingredients in source order. Use an empty string for "section" when there are no subsections.
+Suggest the most common meal category based on the recipe name and ingredients. Use only Breakfast, Lunch, Dinner, or Dessert; use Dessert for pies, cakes, cookies, and other sweets. Use null only when the recipe cannot reasonably be classified.
 If the content includes both text and images (e.g. a Word doc with an inserted recipe photo), use BOTH: extract from the text and from any recipe image.
 If information is missing, use "unknown" or leave empty array.
 Return ONLY the JSON object, no other text."""
@@ -287,8 +425,13 @@ Images from the same document follow. Use the text above and the images to extra
                     })
                 message_content.append({"type": "text", "text": prompt_text})
             elif image_data:
-                # Single standalone image (no image_list)
-                message_content = [
+                message_content = []
+                if raw_content:
+                    message_content.append({
+                        "type": "text",
+                        "text": f"Recipe text extracted from the PDF:\n\n{raw_content}",
+                    })
+                message_content.extend([
                     {
                         "type": "image",
                         "source": {
@@ -297,8 +440,8 @@ Images from the same document follow. Use the text above and the images to extra
                             "data": image_data['image_data']
                         }
                     },
-                    {"type": "text", "text": prompt_text}
-                ]
+                    {"type": "text", "text": prompt_text},
+                ])
             else:
                 # Text only
                 message_content = f"""Recipe text:
@@ -307,12 +450,18 @@ Images from the same document follow. Use the text above and the images to extra
 {prompt_text}"""
             
             message = self.client.messages.create(
-                model="claude-sonnet-4-20250514",
+                model="claude-sonnet-5-6",
                 max_tokens=2000,
                 messages=[{"role": "user", "content": message_content}]
             )
             
-            response_text = message.content[0].text
+            response_text = "\n".join(
+                block.text for block in message.content if block.type == "text"
+            )
+            if not response_text:
+                print("Claude API response did not contain a text block")
+                return None
+
             # Extract JSON from response (in case there's extra text)
             json_match = re.search(r'\{.*\}', response_text, re.DOTALL)
             if json_match:
@@ -326,16 +475,35 @@ Images from the same document follow. Use the text above and the images to extra
             print(f"Error calling Claude API: {e}")
             return None
     
-    def save_recipe(self, recipe_data: Dict, source_info: Dict):
+    def save_recipe(self, recipe_data: Dict, source_info: Dict) -> bool:
         """Save a recipe to the database"""
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
         
         try:
+            meal_category = recipe_data.get('meal_category')
+            if isinstance(meal_category, str):
+                meal_category = next(
+                    (category for category in MEAL_CATEGORIES
+                     if category.casefold() == meal_category.strip().casefold()),
+                    None,
+                )
+            else:
+                meal_category = None
+            if meal_category is None and 'meal_category' not in recipe_data:
+                meal_category = infer_meal_category(
+                    recipe_data.get('title', ''),
+                    recipe_data.get('ingredients', []),
+                )
+
             # Insert recipe
             cursor.execute('''
-                INSERT INTO recipes (title, source_type, source_url, cook_time, servings, cuisine, protein_type, full_text)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO recipes (
+                    title, source_type, source_url, cook_time, servings, cuisine,
+                    protein_type, full_text, image_url, image_data, image_mime_type,
+                    meal_category
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''', (
                 recipe_data.get('title', 'Unknown Recipe'),
                 source_info['source_type'],
@@ -344,7 +512,11 @@ Images from the same document follow. Use the text above and the images to extra
                 recipe_data.get('servings', ''),
                 recipe_data.get('cuisine', ''),
                 recipe_data.get('protein_type', ''),
-                source_info['raw_content']
+                source_info['raw_content'],
+                source_info.get('image_url'),
+                source_info.get('image_data'),
+                source_info.get('image_mime_type'),
+                meal_category,
             ))
             
             recipe_id = cursor.lastrowid
@@ -358,16 +530,18 @@ Images from the same document follow. Use the text above and the images to extra
                     name = (ing.get('name') or '').strip()
                     quantity = (ing.get('quantity') or '').strip()
                     category = ing.get('category') or 'other'
+                    section = (ing.get('section') or '').strip()
                 else:
                     name = str(ing).strip()
                     quantity = ''
                     category = 'other'
+                    section = ''
                 if not name:
                     continue
                 cursor.execute('''
-                    INSERT INTO ingredients (recipe_id, ingredient_name, quantity, category)
-                    VALUES (?, ?, ?, ?)
-                ''', (recipe_id, name, quantity, category))
+                    INSERT INTO ingredients (recipe_id, ingredient_name, quantity, category, section)
+                    VALUES (?, ?, ?, ?, ?)
+                ''', (recipe_id, name, quantity, category, section))
             
             # Insert instructions
             for idx, instruction in enumerate(recipe_data.get('instructions', []), 1):
@@ -378,48 +552,77 @@ Images from the same document follow. Use the text above and the images to extra
             
             conn.commit()
             print(f"✓ Saved recipe: {recipe_data.get('title', 'Unknown')}")
+            return True
             
         except Exception as e:
             print(f"Error saving recipe: {e}")
             conn.rollback()
+            return False
         finally:
             conn.close()
     
     def process_url(self, url: str):
-        """Process a single HelloFresh URL"""
-        print(f"\nProcessing URL: {url}")
+        """Process one Website Recipe URL."""
+        print(f"\nProcessing Website Recipe URL: {url}")
         source_info = self.scrape_hellofresh_url(url)
         if source_info:
             recipe_data = self.classify_with_ai(raw_content=source_info['raw_content'])
             if recipe_data:
                 self.save_recipe(recipe_data, source_info)
     
-    def process_pdf(self, pdf_path: str):
+    def process_pdf(self, pdf_path: str) -> bool:
         """Process a single PDF file"""
         print(f"\nProcessing PDF: {pdf_path}")
         source_info = self.extract_pdf_text(pdf_path)
-        if source_info:
-            recipe_data = self.classify_with_ai(raw_content=source_info['raw_content'])
-            if recipe_data:
-                self.save_recipe(recipe_data, source_info)
+        if not source_info:
+            return False
+
+        image_data = None
+        if source_info.get('image_data'):
+            try:
+                image_bytes, image_format = self._normalize_pdf_image(
+                    source_info['image_data']
+                )
+            except ValueError as exc:
+                print(f"Error preparing PDF image {pdf_path}: {exc}")
+                return False
+            source_info['image_data'] = image_bytes
+            source_info['image_mime_type'] = image_format
+            image_data = {
+                'image_data': base64.standard_b64encode(image_bytes).decode('utf-8'),
+                'image_format': image_format,
+            }
+
+        recipe_data = self.classify_with_ai(
+            raw_content=source_info.get('raw_content') or None,
+            image_data=image_data,
+        )
+        if not recipe_data:
+            return False
+        return self.save_recipe(recipe_data, source_info)
     
-    def process_docx(self, docx_path: str):
+    def process_docx(self, docx_path: str) -> bool:
         """Process a single Word (.docx) file (text and any embedded recipe images)."""
         print(f"\nProcessing Word doc: {docx_path}")
         source_info = self.extract_docx_text(docx_path)
         if not source_info:
-            return
+            return False
         raw_content = source_info.get('raw_content') or ''
         images = source_info.get('images') or []
         if not raw_content and not images:
             print(f"  (No text or images found in {docx_path}; skipping)")
-            return
+            return False
         recipe_data = self.classify_with_ai(
             raw_content=raw_content if raw_content else None,
             image_list=images if images else None,
         )
-        if recipe_data:
-            self.save_recipe(recipe_data, source_info)
+        if not recipe_data:
+            return False
+        save_info = dict(source_info)
+        if images:
+            save_info['image_data'] = base64.standard_b64decode(images[0]['image_data'])
+            save_info['image_mime_type'] = images[0]['image_format']
+        return self.save_recipe(recipe_data, save_info)
     
     def process_docx_from_folder(self, folder_path: str):
         """Process all Word (.docx) files in a folder"""
@@ -428,20 +631,27 @@ Images from the same document follow. Use the text above and the images to extra
         for docx_file in docx_files:
             self.process_docx(str(docx_file))
     
-    def process_image_file(self, image_path: str):
+    def process_image_file(self, image_path: str) -> bool:
         """Process a single image file (photo or scanned recipe)"""
+        if Path(image_path).suffix.lower() == ".pdf":
+            return self.process_pdf(image_path)
+
         print(f"\nProcessing image: {image_path}")
         source_info = self.process_image(image_path)
-        if source_info:
-            recipe_data = self.classify_with_ai(image_data=source_info)
-            if recipe_data:
-                # Store image info but remove base64 data before saving
-                save_info = {
-                    'source_type': source_info['source_type'],
-                    'source_url': source_info['source_url'],
-                    'raw_content': f"[Image file: {image_path}]"
-                }
-                self.save_recipe(recipe_data, save_info)
+        if not source_info:
+            return False
+        recipe_data = self.classify_with_ai(image_data=source_info)
+        if not recipe_data:
+            return False
+        # Store image info but remove base64 data before saving.
+        save_info = {
+            'source_type': source_info['source_type'],
+            'source_url': source_info['source_url'],
+            'raw_content': f"[Image file: {image_path}]",
+            'image_data': source_info['image_bytes'],
+            'image_mime_type': source_info['image_format'],
+        }
+        return self.save_recipe(recipe_data, save_info)
     
     def process_urls_from_file(self, file_path: str):
         """Process multiple URLs from a text file (one per line)"""
@@ -472,8 +682,10 @@ Images from the same document follow. Use the text above and the images to extra
         for image_file in image_files:
             self.process_image_file(str(image_file))
     
-    def search_recipes(self, ingredients: List[str]) -> List[Dict]:
-        """Search for recipes where each term appears in ingredients, title, or full text.
+    def search_recipes(
+        self, ingredients: List[str], category: Optional[str] = None
+    ) -> List[Dict]:
+        """Search by ingredient terms and/or an optional meal category.
 
         Returned recipe dicts include:
         - basic metadata (title, cook time, cuisine, etc.)
@@ -482,28 +694,37 @@ Images from the same document follow. Use the text above and the images to extra
         """
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
+
+        if category is not None and category not in MEAL_CATEGORIES:
+            conn.close()
+            raise ValueError(f"Unknown meal category: {category}")
         
-        # Each term can match in ingredient name, recipe title, or full_text (so "kodiak" finds a recipe even if only in title)
+        # Avoid matching unrelated recipes mentioned in scraped page content.
         term_clause = """(
             LOWER(r.title) LIKE ? OR
-            LOWER(COALESCE(r.full_text, '')) LIKE ? OR
             EXISTS (SELECT 1 FROM ingredients i WHERE i.recipe_id = r.id AND LOWER(i.ingredient_name) LIKE ?)
         )"""
-        # For each search term we need 3 placeholders: title, full_text, ingredient
+        # For each search term we need 2 placeholders: title and ingredient.
         clauses = [term_clause for _ in ingredients]
-        query = f'''
-            SELECT DISTINCT r.id, r.title, r.cook_time, r.servings, r.cuisine, r.protein_type, r.source_url
-            FROM recipes r
-            WHERE {' AND '.join(clauses)}
-            ORDER BY r.title
-        '''
         params = []
         for ing in ingredients:
             pattern = f'%{ing.lower()}%'
-            params.extend([pattern, pattern, pattern])
+            params.extend([pattern, pattern])
+        if category:
+            clauses.append("r.meal_category = ?")
+            params.append(category)
+        query = f'''
+            SELECT r.id, r.title, r.cook_time, r.servings, r.cuisine,
+                   r.protein_type, r.source_url, r.meal_category, r.image_url,
+                   r.image_data IS NOT NULL
+            FROM recipes r
+            {'WHERE ' + ' AND '.join(clauses) if clauses else ''}
+            ORDER BY r.title
+        '''
         cursor.execute(query, params)
         
         results = []
+        recipes_by_id = {}
         for row in cursor.fetchall():
             recipe = {
                 'id': row[0],
@@ -513,41 +734,79 @@ Images from the same document follow. Use the text above and the images to extra
                 'cuisine': row[4],
                 'protein_type': row[5],
                 'source_url': row[6],
+                'meal_category': row[7],
+                'image_url': row[8] or (
+                    f"/recipe/{row[0]}/image" if row[9] else None
+                ),
+                'ingredients': [],
+                'ingredient_sections': [],
+                'instructions': [],
             }
-            
-            # Get all ingredients for this recipe
-            cursor.execute('''
-                SELECT ingredient_name, quantity
-                FROM ingredients
-                WHERE recipe_id = ?
-                ORDER BY id
-            ''', (recipe['id'],))
-            recipe['ingredients'] = [
-                {'name': ing[0], 'quantity': ing[1]}
-                for ing in cursor.fetchall()
-            ]
-
-            # Get all instructions (ordered steps) for this recipe
-            cursor.execute('''
-                SELECT step_number, instruction
-                FROM instructions
-                WHERE recipe_id = ?
-                ORDER BY step_number
-            ''', (recipe['id'],))
-            recipe['instructions'] = [
-                {'step': row_i[0], 'text': row_i[1]}
-                for row_i in cursor.fetchall()
-            ]
-
+            recipes_by_id[recipe['id']] = recipe
             results.append(recipe)
+
+        recipe_ids = list(recipes_by_id)
+        for offset in range(0, len(recipe_ids), 900):
+            batch = recipe_ids[offset:offset + 900]
+            placeholders = ','.join('?' for _ in batch)
+            cursor.execute(f'''
+                SELECT recipe_id, ingredient_name, quantity, section
+                FROM ingredients
+                WHERE recipe_id IN ({placeholders})
+                ORDER BY recipe_id, id
+            ''', batch)
+            for recipe_id, name, quantity, section_name in cursor.fetchall():
+                recipe = recipes_by_id[recipe_id]
+                ingredient = {
+                    'name': name,
+                    'quantity': quantity,
+                    'section': section_name or '',
+                }
+                recipe['ingredients'].append(ingredient)
+                if (
+                    not recipe['ingredient_sections']
+                    or recipe['ingredient_sections'][-1]['name'] != ingredient['section']
+                ):
+                    recipe['ingredient_sections'].append({
+                        'name': ingredient['section'],
+                        'ingredients': [],
+                    })
+                recipe['ingredient_sections'][-1]['ingredients'].append(ingredient)
+
+        for offset in range(0, len(recipe_ids), 900):
+            batch = recipe_ids[offset:offset + 900]
+            placeholders = ','.join('?' for _ in batch)
+            cursor.execute(f'''
+                SELECT recipe_id, step_number, instruction
+                FROM instructions
+                WHERE recipe_id IN ({placeholders})
+                ORDER BY recipe_id, step_number
+            ''', batch)
+            for recipe_id, step_number, instruction in cursor.fetchall():
+                recipes_by_id[recipe_id]['instructions'].append({
+                    'step': step_number,
+                    'text': instruction,
+                })
         
         conn.close()
         return results
 
+    def get_recipe_image(self, recipe_id: int) -> Optional[Tuple[bytes, str]]:
+        """Return stored recipe image bytes and MIME type, if present."""
+        conn = sqlite3.connect(self.db_path)
+        try:
+            row = conn.execute(
+                "SELECT image_data, image_mime_type FROM recipes WHERE id = ?",
+                (recipe_id,),
+            ).fetchone()
+            return row if row and row[0] else None
+        finally:
+            conn.close()
+
 
 def main():
     """Example usage"""
-    print("HelloFresh Recipe Database Builder")
+    print("Recipe Search Database Builder")
     print("=" * 50)
     
     # Initialize processor
@@ -555,7 +814,7 @@ def main():
     
     print("\nUsage examples:")
     print("1. Process a single URL:")
-    print('   processor.process_url("https://www.hellofresh.ca/recipes/...")')
+    print('   processor.process_url("https://example.com/recipes/...")')
     print("\n2. Process URLs from a file:")
     print('   processor.process_urls_from_file("my_urls.txt")')
     print("\n3. Process PDFs from a folder:")
