@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}Add recipes — Recipe Search{% endblock %}
+{% block content %}
+  <section class="page-intro">
+    <p class="eyebrow">Grow your collection</p>
+    <h1 class="display-title">Add a recipe</h1>
+    <p class="page-lede">Import a website recipe URL or extract recipes from files you already have.</p>
+  </section>
+
+  <section class="surface search-panel">
+    {% if error %}
+      <div class="notice notice-error" role="alert" style="margin-bottom: 1rem;">{{ error }}</div>
+    {% endif %}
+    {% if status %}
+      <div class="notice notice-success" role="status" style="margin-bottom: 1rem;">{{ status }}</div>
+    {% endif %}
+
+    <form method="post" class="form-stack">
+      <div>
+        <p class="notice">The app reads your API key from the local <code>.anthropic_key</code> file beside the app. The key is not sent to or displayed in this browser page.</p>
+      </div>
+
+      <div>
+        <label class="field-label" for="action">What are you adding?</label>
+        <select class="select-input" id="action" name="action" required>
+          <option value="">Choose a recipe source</option>
+          <option value="url_single">One Website Recipe URL</option>
+          <option value="url_file">A text file containing Website Recipe URLs</option>
+          <option value="pdf_single">One PDF file</option>
+          <option value="pdf_folder">PDF files in a folder</option>
+          <option value="image_single">One recipe photo or image</option>
+          <option value="image_folder">Images in a folder</option>
+          <option value="docx_single">One Word (.docx) file</option>
+          <option value="docx_folder">Word (.docx) files in a folder</option>
+        </select>
+      </div>
+
+      <div>
+        <label class="field-label" for="path">Recipe URL or file path</label>
+        <input
+          class="text-input"
+          type="text"
+          id="path"
+          name="path"
+          value="{{ request.form.get('path', '') }}"
+          placeholder="Website Recipe URL or C:\Users\you\Downloads\recipe.pdf"
+          required
+        >
+        <p class="form-help">For a single URL, paste the full link. For files and folders, enter the full path on the computer running this app.</p>
+      </div>
+
+      <div>
+        <button class="button" type="submit">Add to my recipes <span aria-hidden="true">&rarr;</span></button>
+      </div>
+    </form>
+  </section>
+
+  <section aria-labelledby="import-help">
+    <div class="section-heading">
+      <div>
+        <p class="eyebrow">Before you start</p>
+        <h2 class="section-title" id="import-help">How recipe imports work</h2>
+      </div>
+    </div>
+    <div class="steps-grid">
+      <article class="surface step-card">
+        <span class="step-number">1</span>
+        <h3>Choose a source</h3>
+        <p>Use a Website Recipe URL, or select a file or folder for PDFs, Word documents, and photos.</p>
+      </article>
+      <article class="surface step-card">
+        <span class="step-number">2</span>
+        <h3>Enter its location</h3>
+        <p>This form uses a path, not a browser file picker. Example: <code>C:\Users\you\Downloads\recipe.pdf</code></p>
+      </article>
+      <article class="surface step-card">
+        <span class="step-number">3</span>
+        <h3>Import URL lists</h3>
+        <p>Save a plain text <code>.txt</code> file with one full Website Recipe URL per line, then select the text-file option.</p>
+      </article>
+    </div>
+    <p class="notice" style="margin-top: 1rem;">A photo is shown when the source has one available. Website photos come from the recipe page; images can be extracted from PDFs and recipe photos are saved with their recipe.</p>
+    <p class="helper">For a recipe scanned or handwritten inside a PDF, choose a PDF option. The app sends the extracted PDF text and embedded image together for recipe extraction.</p>
+    <p class="helper">Word import supports <code>.docx</code> files. Convert older <code>.doc</code> files in Word with <strong>Save As</strong> and choose <strong>Word Document (.docx)</strong>.</p>
+  </section>
+
+  <p class="helper" style="margin-top: 1.25rem;">After importing, return to <a href="/">Search</a> and enter ingredients separated by commas, such as <code>pork, noodles</code>. Every term must match the recipe title or ingredient list.</p>
+{% endblock %}

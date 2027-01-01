@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Recipe Search — Find your next favorite{% endblock %}
+{% block content %}
+  <section class="page-intro">
+    <p class="eyebrow">Your personal recipe collection</p>
+    <h1 class="display-title">Find something delicious.</h1>
+    <p class="page-lede">Search the recipes you have saved by ingredient, or add a new favorite to your collection.</p>
+  </section>
+
+  <section class="surface search-panel" aria-labelledby="search-heading">
+    <form action="/search" method="post" class="search-form">
+      <div class="search-field">
+        <label class="field-label" id="search-heading" for="ingredients">What ingredients are you looking for?</label>
+        <input
+          class="text-input"
+          type="text"
+          id="ingredients"
+          name="ingredients"
+          placeholder="Try chicken, rice noodles, coconut milk"
+          value="{{ request.form.get('ingredients', '') }}"
+          autocomplete="off"
+          autofocus
+        >
+      </div>
+      <div class="search-field category-field">
+        <label class="field-label" for="category">Meal category</label>
+        <select class="select-input" id="category" name="category">
+          <option value="all">All categories</option>
+          <option value="Breakfast">Breakfast</option>
+          <option value="Lunch">Lunch</option>
+          <option value="Dinner">Dinner</option>
+          <option value="Dessert">Dessert</option>
+        </select>
+      </div>
+      <button class="button" type="submit">Search recipes <span aria-hidden="true">&rarr;</span></button>
+    </form>
+    <p class="helper">Separate ingredients with commas. Recipes must match every term. Choose a meal category to browse it on its own, or combine it with your ingredient search. Search with no ingredients and All categories to browse the full collection.</p>
+  </section>
+
+  <section aria-labelledby="getting-started">
+    <div class="section-heading">
+      <div>
+        <p class="eyebrow">A quick guide</p>
+        <h2 class="section-title" id="getting-started">Make this collection yours</h2>
+      </div>
+      <a class="button button-secondary" href="/admin">Open recipe setup <span aria-hidden="true">&rarr;</span></a>
+    </div>
+    <div class="steps-grid">
+      <article class="surface step-card">
+        <span class="step-number">1</span>
+        <h3>Add recipes</h3>
+        <p>Choose <strong>Add recipes</strong> to import a Website Recipe URL, a list of URLs, or recipes from PDF, Word, and image files.</p>
+      </article>
+      <article class="surface step-card">
+        <span class="step-number">2</span>
+        <h3>Search your way</h3>
+        <p>Type ingredients separated by commas, such as <code>pork, noodles</code>, and optionally choose Breakfast, Lunch, Dinner, or Dessert.</p>
+      </article>
+      <article class="surface step-card">
+        <span class="step-number">3</span>
+        <h3>Browse your matches</h3>
+        <p>Open a result to see its photo when available, ingredient list, cook time, servings, and instructions.</p>
+      </article>
+    </div>
+  </section>
+{% endblock %}
