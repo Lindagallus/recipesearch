@@ -10,11 +10,13 @@ import os
 
 from flask import Flask, Response, abort, render_template, request
 
-from recipe_processor import MEAL_CATEGORIES, RecipeProcessor
+from recipe_processor import MEAL_CATEGORIES, RECIPE_OWNERS, RecipeProcessor
 
 app = Flask(__name__)
 
-DATABASE_PATH = os.environ.get("RECIPE_DB_PATH", "recipes.db")
+DATABASE_PATH = os.environ.get("RECIPE_DB_PATH") or str(
+    Path(__file__).resolve().with_name("recipes.db")
+)
 API_KEY_PATH = Path(__file__).with_name(".anthropic_key")
 
 # Global processor used for read-only search (doesn't require API key)
@@ -37,7 +39,7 @@ def load_api_key() -> str:
 @app.route("/")
 def index():
     """Home page with search form"""
-    return render_template("index.html")
+    return render_template("index.html", recipe_owners=RECIPE_OWNERS)
 
 
 @app.route("/search", methods=["GET", "POST"])
@@ -48,18 +50,34 @@ def search():
     category = request.form.get("category") or request.args.get("category", "all")
     if category not in ("all", *MEAL_CATEGORIES):
         abort(400)
+    original_owner = (
+        request.form.get("original_owner")
+        or request.args.get("original_owner", "all")
+    )
+    if original_owner not in ("all", *RECIPE_OWNERS):
+        abort(400)
 
     results = []
-    has_search = bool(ingredients) or category != "all" or request.method == "POST"
+    has_search = (
+        bool(ingredients)
+        or category != "all"
+        or original_owner != "all"
+        or request.method == "POST"
+    )
     if has_search:
         results = search_processor.search_recipes(
             ingredients,
             category=None if category == "all" else category,
+            original_owner=(
+                None if original_owner == "all" else original_owner
+            ),
         )
     return render_template(
         "results.html",
         ingredients=ingredients,
         selected_category=category,
+        selected_owner=original_owner,
+        recipe_owners=RECIPE_OWNERS,
         has_search=has_search,
         results=results,
         query_string=ingredients_str,
@@ -95,11 +113,15 @@ def admin():
     if request.method == "POST":
         action = request.form.get("action") or ""
         path = (request.form.get("path") or "").strip()
+        original_owner = (request.form.get("original_owner") or "").strip() or None
 
         try:
+            if original_owner is not None and original_owner not in RECIPE_OWNERS:
+                raise ValueError("Please choose a valid original recipe owner.")
             admin_processor = RecipeProcessor(
                 db_path=DATABASE_PATH,
                 api_key=load_api_key(),
+                original_owner=original_owner,
             )
 
             # URL-based options
@@ -199,7 +221,12 @@ def admin():
         except Exception as exc:  # noqa: BLE001
             error = str(exc)
 
-    return render_template("admin.html", status=status, error=error)
+    return render_template(
+        "admin.html",
+        status=status,
+        error=error,
+        recipe_owners=RECIPE_OWNERS,
+    )
 
 
 if __name__ == "__main__":

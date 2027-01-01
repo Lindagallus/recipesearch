@@ -1,5 +1,31 @@
 {% extends "base.html" %}
 {% block title %}Search results — Recipe Search{% endblock %}
+{% block extra_css %}
+    .recipe-title-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+    .recipe-print-button { flex: none; min-height: 40px; padding: 0.45rem 0.85rem; }
+    @media print {
+      body.printing-recipe { background: #fff; color: #000; font-size: 12pt; }
+      body.printing-recipe .site-shell { width: 100%; margin: 0; }
+      body.printing-recipe .site-header,
+      body.printing-recipe .site-footer,
+      body.printing-recipe main > :not(.recipe-list),
+      body.printing-recipe .recipe-card:not(.is-print-target),
+      body.printing-recipe .recipe-photo,
+      body.printing-recipe .recipe-print-button { display: none !important; }
+      body.printing-recipe main { min-height: 0; padding: 0; }
+      body.printing-recipe .recipe-list { display: block; margin: 0; }
+      body.printing-recipe .recipe-card.is-print-target {
+        padding: 0;
+        border: 0;
+        border-radius: 0;
+        box-shadow: none;
+      }
+      body.printing-recipe .recipe-title { font-size: 24pt; }
+      body.printing-recipe .meta-item { padding: 0; background: none; color: #000; }
+      body.printing-recipe .recipe-section { break-inside: avoid; }
+      body.printing-recipe .source-link { color: #000; }
+    }
+{% endblock %}
 {% block content %}
   <section class="page-intro">
     <p class="eyebrow">Your recipe collection</p>
@@ -31,9 +57,18 @@
           <option value="Dessert" {% if selected_category == "Dessert" %}selected{% endif %}>Dessert</option>
         </select>
       </div>
+      <div class="search-field category-field">
+        <label class="field-label" for="original_owner">Original owner</label>
+        <select class="select-input" id="original_owner" name="original_owner">
+          <option value="all" {% if selected_owner == "all" %}selected{% endif %}>All owners</option>
+          {% for owner in recipe_owners %}
+            <option value="{{ owner }}" {% if selected_owner == owner %}selected{% endif %}>{{ owner }}</option>
+          {% endfor %}
+        </select>
+      </div>
       <button class="button" type="submit">Search again <span aria-hidden="true">&rarr;</span></button>
     </form>
-    <p class="helper">Use commas between ingredients. Every term must match a recipe title or ingredient. A meal category can be used by itself or combined with ingredients.</p>
+    <p class="helper">Use commas between ingredients. Every term must match a recipe title or ingredient. Meal category and original owner filters can be used separately or together.</p>
   </section>
 
   {% if has_search %}
@@ -43,6 +78,7 @@
         <h2 class="section-title">
           {% if ingredients %}Matches for {{ ingredients | join(", ") }}{% else %}Browse recipes{% endif %}
           {% if selected_category != "all" %} · {{ selected_category }}{% endif %}
+          {% if selected_owner != "all" %} · {{ selected_owner }}{% endif %}
         </h2>
       </div>
       {% if results %}<span class="meta-item">{{ results | length }} recipe{% if results | length != 1 %}s{% endif %} found</span>{% endif %}
@@ -59,12 +95,16 @@
     <div class="recipe-list">
       {% for r in results %}
         <article class="surface recipe-card">
-          <h2 class="recipe-title">{{ r.title }}</h2>
+          <div class="recipe-title-row">
+            <h2 class="recipe-title">{{ r.title }}</h2>
+            <button class="button button-secondary recipe-print-button" type="button" aria-label="Print {{ r.title }}">Print</button>
+          </div>
           {% if r.image_url %}
             <img class="recipe-photo" src="{{ r.image_url }}" alt="Photo of {{ r.title }}" loading="lazy">
           {% endif %}
           <div class="meta" aria-label="Recipe details">
             <span class="meta-item">{{ r.meal_category or "Meal category not assigned" }}</span>
+            {% if r.original_owner %}<span class="meta-item">{{ r.original_owner }}</span>{% endif %}
             {% if r.cuisine %}<span class="meta-item">{{ r.cuisine }}</span>{% endif %}
             {% if r.protein_type %}<span class="meta-item">{{ r.protein_type }}</span>{% endif %}
             {% if r.cook_time %}<span class="meta-item">{{ r.cook_time }}</span>{% endif %}
@@ -98,4 +138,28 @@
       {% endfor %}
     </div>
   {% endif %}
+{% endblock %}
+{% block extra_scripts %}
+  <script>
+    document.addEventListener("click", (event) => {
+      const button = event.target.closest(".recipe-print-button");
+      if (!button) return;
+
+      const recipeCard = button.closest(".recipe-card");
+      if (!recipeCard) return;
+
+      document.querySelectorAll(".recipe-card.is-print-target").forEach((card) => {
+        card.classList.remove("is-print-target");
+      });
+      recipeCard.classList.add("is-print-target");
+      document.body.classList.add("printing-recipe");
+
+      const resetPrintState = () => {
+        recipeCard.classList.remove("is-print-target");
+        document.body.classList.remove("printing-recipe");
+      };
+      window.addEventListener("afterprint", resetPrintState, { once: true });
+      window.print();
+    });
+  </script>
 {% endblock %}
