@@ -141,6 +141,17 @@ class RecipeProcessor:
             )
         ''')
 
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS recipe_images (
+                recipe_id INTEGER NOT NULL,
+                page_number INTEGER NOT NULL,
+                image_data BLOB NOT NULL,
+                image_mime_type TEXT,
+                PRIMARY KEY (recipe_id, page_number),
+                FOREIGN KEY (recipe_id) REFERENCES recipes (id)
+            )
+        ''')
+
         cursor.execute(
             "CREATE INDEX IF NOT EXISTS idx_recipes_meal_category "
             "ON recipes (meal_category)"
@@ -222,20 +233,23 @@ class RecipeProcessor:
             return None
     
     def extract_pdf_text(self, pdf_path: str) -> Dict:
-        """Extract text from a PDF file"""
+        """Extract text and the largest embedded image from each of the first two PDF pages."""
         try:
             with open(pdf_path, 'rb') as file:
                 reader = PyPDF2.PdfReader(file)
                 text = ""
-                largest_image = None
-                for page in reader.pages:
-                    text += page.extract_text() + "\n"
+                page_images = []
+                for page_number, page in enumerate(reader.pages):
+                    if page_number == 2:
+                        break
+                    text += (page.extract_text() or "") + "\n"
+                    largest_page_image = None
                     try:
                         for pdf_image in page.images:
                             image_data = pdf_image.data
                             if image_data and (
-                                largest_image is None
-                                or len(image_data) > len(largest_image[0])
+                                largest_page_image is None
+                                or len(image_data) > len(largest_page_image[0])
                             ):
                                 extension = Path(pdf_image.name).suffix.lower()
                                 image_mime_type = {
@@ -245,18 +259,29 @@ class RecipeProcessor:
                                     ".gif": "image/gif",
                                     ".webp": "image/webp",
                                 }.get(extension, "image/jpeg")
-                                largest_image = (image_data, image_mime_type)
+                                largest_page_image = (
+                                    image_data,
+                                    image_mime_type,
+                                )
                     except Exception as e:
                         print(f"Note: could not extract an embedded PDF image: {e}")
+                    if largest_page_image:
+                        page_images.append({
+                            "image_data": largest_page_image[0],
+                            "image_mime_type": largest_page_image[1],
+                        })
                 
                 source_info = {
                     'source_type': 'pdf',
                     'source_url': pdf_path,
                     'raw_content': text[:5000]  # Limit to 5000 chars
                 }
-                if largest_image:
-                    source_info['image_data'] = largest_image[0]
-                    source_info['image_mime_type'] = largest_image[1]
+                if page_images:
+                    source_info['page_images'] = page_images
+                    source_info['image_data'] = page_images[0]['image_data']
+                    source_info['image_mime_type'] = (
+                        page_images[0]['image_mime_type']
+                    )
                 return source_info
         except Exception as e:
             print(f"Error reading PDF {pdf_path}: {e}")
@@ -377,6 +402,20 @@ class RecipeProcessor:
             print(f"Error reading image {image_path}: {e}")
             return None
     
+    @staticmethod
+    def _extract_json_object(response_text: str) -> Optional[Dict]:
+        decoder = json.JSONDecoder()
+        for start, character in enumerate(response_text):
+            if character != "{":
+                continue
+            try:
+                result, _ = decoder.raw_decode(response_text, start)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(result, dict):
+                return result
+        return None
+
     def classify_with_ai(self, raw_content: str = None, image_data: Dict = None, image_list: List[Dict] = None) -> Optional[Dict]:
         """Use Claude API to extract and classify recipe information from text and/or images (e.g. Word doc with embedded image)."""
         if not self.client:
@@ -410,9 +449,8 @@ If information is missing, use "unknown" or leave empty array.
 Return ONLY the JSON object, no other text."""
 
         try:
-            # Build message content: text and/or images (single image, or text + embedded docx images)
+            # Build message content from text and/or one or more document images.
             if image_list:
-                # Word doc with embedded images: send text (if any) then all images, then prompt
                 message_content = []
                 if raw_content:
                     message_content.append({
@@ -422,12 +460,12 @@ Return ONLY the JSON object, no other text."""
 {raw_content}
 
 ---
-Images from the same document follow. Use the text above and the images to extract the full recipe."""
+Use the text above and all following document images to extract the full recipe."""
                     })
                 else:
                     message_content.append({
                         "type": "text",
-                        "text": "The following image(s) were extracted from a Word document. Extract the recipe from the image(s)."
+                        "text": "The following image(s) were extracted from a document. Use all the images to extract the full recipe."
                     })
                 for img in image_list:
                     message_content.append({
@@ -477,21 +515,35 @@ Images from the same document follow. Use the text above and the images to extra
                 print("Claude API response did not contain a text block")
                 return None
 
-            # Extract JSON from response (in case there's extra text)
-            json_match = re.search(r'\{.*\}', response_text, re.DOTALL)
-            if json_match:
-                recipe_data = json.loads(json_match.group())
-                return recipe_data
-            else:
-                print("Could not extract JSON from API response")
+            recipe_data = self._extract_json_object(response_text)
+            if recipe_data is None:
+                print("Claude response did not contain a valid JSON object")
                 return None
+            return recipe_data
                 
         except Exception as e:
-            print(f"Error calling Claude API: {e}")
+            print(f"Error calling Claude API or handling its response: {e}")
             return None
     
     def save_recipe(self, recipe_data: Dict, source_info: Dict) -> bool:
         """Save a recipe to the database"""
+        title = str(recipe_data.get('title') or '').strip()
+        title_is_unknown = title.casefold() in {
+            '',
+            'unknown',
+            'unknown recipe',
+            'untitled',
+            'untitled recipe',
+        }
+        if title_is_unknown or not (
+            recipe_data.get('ingredients') or recipe_data.get('instructions')
+        ):
+            print(
+                "Error: Recipe extraction returned no usable title, "
+                "ingredients, or instructions; recipe was not saved."
+            )
+            return False
+
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
         
@@ -536,6 +588,21 @@ Images from the same document follow. Use the text above and the images to extra
             ))
             
             recipe_id = cursor.lastrowid
+
+            for page_number, image in enumerate(
+                source_info.get('additional_images', []), start=2
+            ):
+                cursor.execute('''
+                    INSERT INTO recipe_images (
+                        recipe_id, page_number, image_data, image_mime_type
+                    )
+                    VALUES (?, ?, ?, ?)
+                ''', (
+                    recipe_id,
+                    page_number,
+                    image['image_data'],
+                    image['image_mime_type'],
+                ))
             
             # Insert ingredients (normalize: AI may return list of dicts or list of strings)
             raw_ingredients = recipe_data.get('ingredients', [])
@@ -576,6 +643,38 @@ Images from the same document follow. Use the text above and the images to extra
             return False
         finally:
             conn.close()
+
+    def delete_recipe(self, recipe_id: int) -> Optional[str]:
+        """Permanently delete a recipe and all of its related data."""
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+        try:
+            cursor.execute("BEGIN IMMEDIATE")
+            row = cursor.execute(
+                "SELECT title FROM recipes WHERE id = ?", (recipe_id,)
+            ).fetchone()
+            if row is None:
+                conn.rollback()
+                return None
+
+            for table in ("ingredients", "instructions", "recipe_images"):
+                cursor.execute(
+                    f"DELETE FROM {table} WHERE recipe_id = ?", (recipe_id,)
+                )
+            deleted = cursor.execute(
+                "DELETE FROM recipes WHERE id = ?", (recipe_id,)
+            ).rowcount
+            if deleted != 1:
+                raise RuntimeError(
+                    f"Expected to delete recipe {recipe_id}; deleted {deleted} rows."
+                )
+            conn.commit()
+            return row[0]
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
     
     def process_url(self, url: str):
         """Process one Website Recipe URL."""
@@ -593,25 +692,45 @@ Images from the same document follow. Use the text above and the images to extra
         if not source_info:
             return False
 
-        image_data = None
-        if source_info.get('image_data'):
+        pdf_images = source_info.get('page_images') or []
+        if not pdf_images and source_info.get('image_data'):
+            pdf_images = [{
+                'image_data': source_info['image_data'],
+                'image_mime_type': source_info.get(
+                    'image_mime_type', 'image/jpeg'
+                ),
+            }]
+
+        normalized_images = []
+        for pdf_image in pdf_images:
             try:
                 image_bytes, image_format = self._normalize_pdf_image(
-                    source_info['image_data']
+                    pdf_image['image_data']
                 )
             except ValueError as exc:
                 print(f"Error preparing PDF image {pdf_path}: {exc}")
                 return False
-            source_info['image_data'] = image_bytes
-            source_info['image_mime_type'] = image_format
-            image_data = {
-                'image_data': base64.standard_b64encode(image_bytes).decode('utf-8'),
-                'image_format': image_format,
-            }
+            normalized_images.append({
+                'image_data': image_bytes,
+                'image_mime_type': image_format,
+            })
+
+        image_list = [{
+            'image_data': base64.standard_b64encode(image['image_data']).decode(
+                'utf-8'
+            ),
+            'image_format': image['image_mime_type'],
+        } for image in normalized_images]
+        if normalized_images:
+            source_info['image_data'] = normalized_images[0]['image_data']
+            source_info['image_mime_type'] = (
+                normalized_images[0]['image_mime_type']
+            )
+            source_info['additional_images'] = normalized_images[1:]
 
         recipe_data = self.classify_with_ai(
             raw_content=source_info.get('raw_content') or None,
-            image_data=image_data,
+            image_list=image_list or None,
         )
         if not recipe_data:
             return False
@@ -765,14 +884,31 @@ Images from the same document follow. Use the text above and the images to extra
                 'image_url': row[9] or (
                     f"/recipe/{row[0]}/image" if row[10] else None
                 ),
+                'image_urls': [],
                 'ingredients': [],
                 'ingredient_sections': [],
                 'instructions': [],
             }
+            if recipe['image_url']:
+                recipe['image_urls'].append(recipe['image_url'])
             recipes_by_id[recipe['id']] = recipe
             results.append(recipe)
 
         recipe_ids = list(recipes_by_id)
+        for offset in range(0, len(recipe_ids), 900):
+            batch = recipe_ids[offset:offset + 900]
+            placeholders = ','.join('?' for _ in batch)
+            cursor.execute(f'''
+                SELECT recipe_id, page_number
+                FROM recipe_images
+                WHERE recipe_id IN ({placeholders})
+                ORDER BY recipe_id, page_number
+            ''', batch)
+            for recipe_id, page_number in cursor.fetchall():
+                recipes_by_id[recipe_id]['image_urls'].append(
+                    f"/recipe/{recipe_id}/image/{page_number}"
+                )
+
         for offset in range(0, len(recipe_ids), 900):
             batch = recipe_ids[offset:offset + 900]
             placeholders = ','.join('?' for _ in batch)
@@ -818,14 +954,26 @@ Images from the same document follow. Use the text above and the images to extra
         conn.close()
         return results
 
-    def get_recipe_image(self, recipe_id: int) -> Optional[Tuple[bytes, str]]:
-        """Return stored recipe image bytes and MIME type, if present."""
+    def get_recipe_image(
+        self, recipe_id: int, page_number: int = 1
+    ) -> Optional[Tuple[bytes, str]]:
+        """Return a stored recipe page image and MIME type, if present."""
         conn = sqlite3.connect(self.db_path)
         try:
-            row = conn.execute(
-                "SELECT image_data, image_mime_type FROM recipes WHERE id = ?",
-                (recipe_id,),
-            ).fetchone()
+            if page_number == 1:
+                row = conn.execute(
+                    "SELECT image_data, image_mime_type FROM recipes WHERE id = ?",
+                    (recipe_id,),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    """
+                    SELECT image_data, image_mime_type
+                    FROM recipe_images
+                    WHERE recipe_id = ? AND page_number = ?
+                    """,
+                    (recipe_id, page_number),
+                ).fetchone()
             return row if row and row[0] else None
         finally:
             conn.close()
