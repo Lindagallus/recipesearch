@@ -18,6 +18,9 @@ build/
 # Local database (optional: remove this line if you want to track recipes.db)
 recipes.db
 
+# Local API key
+.anthropic_key
+
 # OS / editor files
 .DS_Store
 Thumbs.db

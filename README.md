@@ -19,6 +19,8 @@ A Python tool to scrape HelloFresh recipes (from URLs or PDFs) and build a searc
 
 ## 🚀 Quick Start
 
+The command-line instructions below describe the older standalone workflow and use a separate database in this folder. For the current browser app and its recipe collection, follow [the web app instructions](https://github.com/Lindagallus/recipesearch/blob/master/README_WEB.md).
+
 ### 1. Install Dependencies
 
 ```bash
@@ -75,14 +77,19 @@ Or search directly from command line:
 python3 search_recipes.py chicken "rice noodles" "coconut milk"
 ```
 
+## Learn with Jupyter Notebook
+
+Open [Recipe_Search_for_Beginners.ipynb](Recipe_Search_for_Beginners.ipynb) in VS Code. Install the **Python** and **Jupyter** extensions if prompted, choose a Python kernel, then click the first code cell and press **Shift+Enter**. Run cells from top to bottom.
+
+The notebook reads the current browser app database at `..\recipesearch-web\recipes.db` in read-only mode, so it cannot change your recipes. It uses Python's built-in SQLite tools and does not need an Anthropic API key.
+
 ## 📁 File Structure
 
 ```
-recipe_processor.py   # Core library (scraping, AI processing, database)
-setup_recipes.py      # Interactive setup wizard
-search_recipes.py     # Recipe search interface
-requirements.txt      # Python dependencies
-recipes.db           # SQLite database (created automatically)
+recipe_processor.py              # Core library for the older standalone workflow
+setup_recipes.py                 # Older interactive setup wizard
+search_recipes.py                # Older command-line search interface
+requirements.txt                 # Python dependencies
 ```
 
 ## 💡 Usage Examples
@@ -209,7 +216,7 @@ The SQLite database has three tables:
 
 ## 🔄 Adding More Recipes Later
 
-Just run `setup_recipes.py` again! It will add new recipes to your existing database without duplicating.
+Use the browser app's **Add recipes** page as described in [the web app instructions](https://github.com/Lindagallus/recipesearch/blob/master/README_WEB.md). The older `setup_recipes.py` command creates a separate database in this folder and does not add recipes to the browser app's collection.
 
 ## 🎯 Next Steps
 
@@ -224,7 +231,7 @@ Once you have your database built, you could:
 
 - The AI extraction works best with well-formatted recipes
 - PDFs with complex layouts may need manual verification
-- Database file (`recipes.db`) can be backed up like any file
+- Active browser database (`..\recipesearch-web\recipes.db`) can be backed up like any file
 - You can view/edit the database with any SQLite viewer
 
 ## 🤝 Support

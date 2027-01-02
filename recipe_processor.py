@@ -214,12 +214,18 @@ Return ONLY the JSON object, no other text."""
 {prompt_text}"""
             
             message = self.client.messages.create(
-                model="claude-sonnet-4-20250514",
+                model="claude-sonnet-5-6",
                 max_tokens=2000,
                 messages=[{"role": "user", "content": message_content}]
             )
             
-            response_text = message.content[0].text
+            response_text = "\n".join(
+                block.text for block in message.content if block.type == "text"
+            )
+            if not response_text:
+                print("Claude API response did not contain a text block")
+                return None
+
             # Extract JSON from response (in case there's extra text)
             json_match = re.search(r'\{.*\}', response_text, re.DOTALL)
             if json_match:
