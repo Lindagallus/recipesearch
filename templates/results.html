@@ -3,6 +3,21 @@
 {% block extra_css %}
     .recipe-title-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
     .recipe-print-button { flex: none; min-height: 40px; padding: 0.45rem 0.85rem; }
+    .recipe-actions { display: flex; align-items: center; gap: 0.5rem; }
+    .recipe-delete-form { margin: 0; }
+    .recipe-delete-button { min-height: 40px; padding: 0.45rem 0.85rem; background: var(--danger); }
+    .recipe-delete-button:hover { background: #842f28; }
+    .delete-confirmation { width: min(440px, calc(100% - 32px)); padding: 1.5rem; border: 1px solid var(--border); border-radius: 16px; color: var(--ink); }
+    .delete-confirmation::backdrop { background: rgba(20, 32, 26, 0.5); }
+    .delete-confirmation h2 { margin-bottom: 0.6rem; font-family: 'DM Serif Display', Georgia, serif; font-weight: 400; }
+    .delete-confirmation p { margin-bottom: 1.2rem; }
+    .delete-confirmation-actions { display: flex; justify-content: flex-end; gap: 0.6rem; }
+    .recipe-photos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin: 1rem 0; }
+    .recipe-photos.single-photo { grid-template-columns: 1fr; }
+    .recipe-photos .recipe-photo { margin: 0; }
+    @media (max-width: 700px) {
+      .recipe-photos { grid-template-columns: 1fr; }
+    }
     @media print {
       body.printing-recipe { background: #fff; color: #000; font-size: 12pt; }
       body.printing-recipe .site-shell { width: 100%; margin: 0; }
@@ -10,7 +25,7 @@
       body.printing-recipe .site-footer,
       body.printing-recipe main > :not(.recipe-list),
       body.printing-recipe .recipe-card:not(.is-print-target),
-      body.printing-recipe .recipe-photo,
+      body.printing-recipe .recipe-photos,
       body.printing-recipe .recipe-print-button { display: none !important; }
       body.printing-recipe main { min-height: 0; padding: 0; }
       body.printing-recipe .recipe-list { display: block; margin: 0; }
@@ -32,6 +47,12 @@
     <h1 class="display-title">Search results</h1>
     <p class="page-lede">Find a dish for what is already in your kitchen.</p>
   </section>
+
+  {% if deleted_title %}
+    <section class="notice notice-success" role="status">
+      <p>Deleted {{ deleted_title }} permanently.</p>
+    </section>
+  {% endif %}
 
   <section class="surface search-panel" aria-label="Search again">
     <form action="/search" method="post" class="search-form">
@@ -97,10 +118,23 @@
         <article class="surface recipe-card">
           <div class="recipe-title-row">
             <h2 class="recipe-title">{{ r.title }}</h2>
-            <button class="button button-secondary recipe-print-button" type="button" aria-label="Print {{ r.title }}">Print</button>
+            <div class="recipe-actions">
+              <button class="button button-secondary recipe-print-button" type="button" aria-label="Print {{ r.title }}">Print</button>
+              <form class="recipe-delete-form" action="{{ url_for('delete_recipe', recipe_id=r.id) }}" method="post">
+                <input type="hidden" name="ingredients" value="{{ query_string }}">
+                <input type="hidden" name="category" value="{{ selected_category }}">
+                <input type="hidden" name="original_owner" value="{{ selected_owner }}">
+                <input type="hidden" name="confirmed" value="">
+                <button class="button recipe-delete-button" type="button" aria-label="Delete {{ r.title }}" data-delete-recipe>Delete</button>
+              </form>
+            </div>
           </div>
-          {% if r.image_url %}
-            <img class="recipe-photo" src="{{ r.image_url }}" alt="Photo of {{ r.title }}" loading="lazy">
+          {% if r.image_urls %}
+            <div class="recipe-photos {% if r.image_urls | length < 2 %}single-photo{% endif %}">
+              {% for image_url in r.image_urls %}
+                <img class="recipe-photo" src="{{ image_url }}" alt="Recipe image {{ loop.index }} of {{ r.title }}" loading="lazy">
+              {% endfor %}
+            </div>
           {% endif %}
           <div class="meta" aria-label="Recipe details">
             <span class="meta-item">{{ r.meal_category or "Meal category not assigned" }}</span>
@@ -138,10 +172,41 @@
       {% endfor %}
     </div>
   {% endif %}
+  <dialog class="delete-confirmation" id="delete-confirmation" aria-labelledby="delete-confirmation-title">
+    <h2 id="delete-confirmation-title">Confirm permanent deletion</h2>
+    <p>Are you sure you want to delete this recipe permanently?</p>
+    <div class="delete-confirmation-actions">
+      <button class="button button-secondary" type="button" data-cancel-delete>No, cancel</button>
+      <button class="button recipe-delete-button" type="button" data-confirm-delete>Yes, delete permanently</button>
+    </div>
+  </dialog>
 {% endblock %}
 {% block extra_scripts %}
   <script>
+    const deleteDialog = document.getElementById("delete-confirmation");
+    let pendingDeleteForm = null;
+    let deleteTrigger = null;
+
     document.addEventListener("click", (event) => {
+      const deleteButton = event.target.closest("[data-delete-recipe]");
+      if (deleteButton) {
+        pendingDeleteForm = deleteButton.closest(".recipe-delete-form");
+        deleteTrigger = deleteButton;
+        deleteDialog.showModal();
+        return;
+      }
+
+      if (event.target.closest("[data-cancel-delete]")) {
+        deleteDialog.close();
+        return;
+      }
+
+      if (event.target.closest("[data-confirm-delete]") && pendingDeleteForm) {
+        pendingDeleteForm.querySelector('input[name="confirmed"]').value = "yes";
+        pendingDeleteForm.requestSubmit();
+        return;
+      }
+
       const button = event.target.closest(".recipe-print-button");
       if (!button) return;
 
@@ -160,6 +225,12 @@
       };
       window.addEventListener("afterprint", resetPrintState, { once: true });
       window.print();
+    });
+
+    deleteDialog.addEventListener("close", () => {
+      pendingDeleteForm = null;
+      if (deleteTrigger) deleteTrigger.focus();
+      deleteTrigger = null;
     });
   </script>
 {% endblock %}

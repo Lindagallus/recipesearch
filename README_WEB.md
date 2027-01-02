@@ -43,6 +43,10 @@ You can choose filters without entering ingredients. Leave ingredients blank and
 
 To print a single result, select **Print** beside its title. The printout contains only that recipe and omits its photo.
 
+To remove a recipe, select **Delete** beside its title, then choose **Yes, delete permanently** in the confirmation dialog. Choosing **No, cancel** leaves it in the database. Confirmed deletion permanently removes the recipe, its ingredients, instructions, and images.
+
+To remove a recipe, select **Delete** beside its title, then choose **Yes, delete permanently** in the confirmation dialog. The recipe and its ingredients, instructions, and images are permanently removed from the database.
+
 ## Add recipes
 
 1. Choose **Add recipes** in the navigation.
@@ -53,7 +57,7 @@ To print a single result, select **Print** beside its title. The printout contai
 
 The Admin form accepts paths; it is not a browser file picker. A URL-list `.txt` file should contain one full Website Recipe URL per line. URL import reads the recipe page text; some websites may block automated access, so use a PDF or image if a page cannot be processed. Word imports support `.docx`, not the older `.doc` format; open `.doc` files in Word and use **Save As** to convert them.
 
-For a scanned or handwritten recipe embedded in a PDF, choose a PDF import option. The app sends the extracted PDF text and the embedded image together for recipe extraction.
+PDF imports examine at most the first two pages. For scanned or handwritten recipes, the app sends the largest embedded image from each of those pages for recipe extraction. Both pages are combined into one recipe result, and both page images are displayed on its result card.
 
 Recipe photos are shown when available, and ingredient subsection headings are preserved. The **Ingredient alternatives** link opens FoodSubs in a new tab.
 

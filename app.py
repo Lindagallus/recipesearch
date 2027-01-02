@@ -8,7 +8,7 @@ Run: python app.py  then open http://127.0.0.1:5000
 from pathlib import Path
 import os
 
-from flask import Flask, Response, abort, render_template, request
+from flask import Flask, Response, abort, redirect, render_template, request, url_for
 
 from recipe_processor import MEAL_CATEGORIES, RECIPE_OWNERS, RecipeProcessor
 
@@ -57,11 +57,13 @@ def search():
     if original_owner not in ("all", *RECIPE_OWNERS):
         abort(400)
 
+    deleted_title = request.args.get("deleted")
     results = []
     has_search = (
         bool(ingredients)
         or category != "all"
         or original_owner != "all"
+        or bool(deleted_title)
         or request.method == "POST"
     )
     if has_search:
@@ -81,12 +83,39 @@ def search():
         has_search=has_search,
         results=results,
         query_string=ingredients_str,
+        deleted_title=deleted_title,
     )
 
+
+@app.route("/recipe/<int:recipe_id>/delete", methods=["POST"])
+def delete_recipe(recipe_id):
+    """Permanently delete one recipe and return to the current search."""
+    if request.form.get("confirmed") != "yes":
+        abort(400)
+    category = request.form.get("category", "all")
+    original_owner = request.form.get("original_owner", "all")
+    if category not in ("all", *MEAL_CATEGORIES):
+        abort(400)
+    if original_owner not in ("all", *RECIPE_OWNERS):
+        abort(400)
+
+    title = search_processor.delete_recipe(recipe_id)
+    if title is None:
+        abort(404)
+    return redirect(url_for(
+        "search",
+        ingredients=request.form.get("ingredients", ""),
+        category=category,
+        original_owner=original_owner,
+        deleted=title,
+    ))
+
+
 @app.route("/recipe/<int:recipe_id>/image")
-def recipe_image(recipe_id):
+@app.route("/recipe/<int:recipe_id>/image/<int:page_number>")
+def recipe_image(recipe_id, page_number=1):
     """Serve a locally stored recipe photo."""
-    image = search_processor.get_recipe_image(recipe_id)
+    image = search_processor.get_recipe_image(recipe_id, page_number)
     if not image:
         abort(404)
     return Response(
